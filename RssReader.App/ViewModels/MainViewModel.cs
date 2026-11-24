@@ -18,7 +18,7 @@ namespace RssReader.App.ViewModels;
 
 public partial class MainViewModel : ViewModelBase
 {
-	//Drug testing ahead (line 134)
+	//Drug testing ahead (line 136)
 	[ObservableProperty]
 	public partial SubscriptionViewModel? SelectedSubscription { get; set; }
 	[ObservableProperty]
@@ -64,6 +64,16 @@ public partial class MainViewModel : ViewModelBase
 	[ObservableProperty]
 	public partial string? OpmlExportError { get; set; }
 	private readonly SubscriptionService _subscriptionService;
+	private const string MalformedXmlErrorMessage =
+	"Unable to parse the feed. The server returned malformed XML.";
+
+	private const string UnsupportedFeedFormatErrorMessage =
+		"Unable to parse the feed. The server returned an unsupported feed format.";
+	private const string FeedTimeoutErrorMessage =
+	"Feed retrieval timed out. The server took too long to respond. Try again later.";
+
+	private const string FeedSizeLimitErrorMessage =
+		"The feed exceeds the maximum supported size of 10 MiB.";
 	private readonly FeedService _feedService;
 	private readonly ArticleStateService _articleStateService;
 	private readonly HashSet<string> _backgroundRefreshes = new(StringComparer.OrdinalIgnoreCase);
@@ -122,6 +132,7 @@ public partial class MainViewModel : ViewModelBase
 	partial void OnIsLoadingArticlesChanged(bool value)
 	{
 		OnPropertyChanged(nameof(HasArticlesAwaitingSelection));
+		OnPropertyChanged(nameof(CanRefreshSelectedFeed));
 	}
 	partial void OnArticleLoadErrorChanged(string? value)
 	{
@@ -260,6 +271,7 @@ public partial class MainViewModel : ViewModelBase
 
 		return articles;
 	}
+
 
 
 	private async Task LoadArticlesSafelyAsync(FeedSubscription subscription, bool isRefresh = false)
@@ -431,7 +443,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine($"Feed retrieval timed out for {subscription.Url}: {ex}");
 
 			HasNoArticles = false;
-			ArticleLoadError = "Feed retrieval timed out. The server took too long to respond. Try again later.";
+			ArticleLoadError = FeedTimeoutErrorMessage;
 		}
 		catch (ArticleStorageException ex)
 		{
@@ -458,18 +470,14 @@ public partial class MainViewModel : ViewModelBase
 				return;
 			}
 
-			Console.Error.WriteLine($"Failed to retrieve feed from {subscription.Url}: {ex}");
+			Console.Error.WriteLine(
+				$"Failed to retrieve feed from {subscription.Url}: {ex}");
 
 			HasNoArticles = false;
 
-			ArticleLoadError = ex.StatusCode switch
-			{
-				System.Net.HttpStatusCode.Forbidden => "Feed access denied (HTTP 403). The server refused the request.",
-				System.Net.HttpStatusCode.NotFound => "Feed not found (HTTP 404). Check whether the subscription URL is still correct.",
-				System.Net.HttpStatusCode.TooManyRequests => "Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.",
-				System.Net.HttpStatusCode.InternalServerError => "Feed server error (HTTP 500). The server encountered an internal error. Try again later.",
-				_ => "Unable to load articles. Check your connection and try again."
-			};
+			ArticleLoadError = GetHttpErrorMessage(
+				ex,
+				"Unable to load articles. Check your connection and try again.");
 		}
 		catch (FeedSizeLimitExceededException ex)
 		{
@@ -481,7 +489,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine($"Feed exceeds size limit at {subscription.Url}: {ex}");
 
 			HasNoArticles = false;
-			ArticleLoadError = "The feed exceeds the maximum supported size of 10 MiB.";
+			ArticleLoadError = FeedSizeLimitErrorMessage;
 		}
 		catch (System.Xml.XmlException ex)
 		{
@@ -493,7 +501,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine($"Malformed feed XML from {subscription.Url}: {ex}");
 
 			HasNoArticles = false;
-			ArticleLoadError = "Unable to parse the feed. The server returned malformed XML.";
+			ArticleLoadError = MalformedXmlErrorMessage;
 		}
 		catch (System.IO.InvalidDataException ex)
 		{
@@ -505,7 +513,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine($"Invalid feed format from {subscription.Url}: {ex}");
 
 			HasNoArticles = false;
-			ArticleLoadError = "Unable to parse the feed. The server returned an unsupported feed format.";
+			ArticleLoadError = UnsupportedFeedFormatErrorMessage;
 		}
 		catch (Exception ex)
 		{
@@ -535,6 +543,7 @@ public partial class MainViewModel : ViewModelBase
 			cancellationSource.Dispose();
 		}
 	}
+
 
 
 	partial void OnSelectedArticleChanged(ArticleViewModel? value)
@@ -668,6 +677,7 @@ public partial class MainViewModel : ViewModelBase
 				SelectedSubscription.Item,
 				isRefresh: true);
 	}
+
 	public async Task RefreshSubscriptionInBackgroundAsync(SubscriptionViewModel subscription)
 	{
 		string feedUrl = subscription.Item.Url;
@@ -686,7 +696,7 @@ public partial class MainViewModel : ViewModelBase
 			await _feedService.GetItemsAsync(feedUrl);
 
 			if (!Subscriptions.Contains(subscription)
-							|| ReferenceEquals(_subscriptionBeingRemoved, subscription))
+				|| ReferenceEquals(_subscriptionBeingRemoved, subscription))
 			{
 				return;
 			}
@@ -701,14 +711,14 @@ public partial class MainViewModel : ViewModelBase
 			}
 
 			subscription.UnreadCount =
-							storedArticles.Count(article => article.IsUnread);
+				storedArticles.Count(article => article.IsUnread);
 
 			DateTimeOffset lastRetrieved = DateTimeOffset.UtcNow;
 
 			bool updated =
-							await _subscriptionService.UpdateLastRetrievedAsync(
-											feedUrl,
-											lastRetrieved);
+				await _subscriptionService.UpdateLastRetrievedAsync(
+					feedUrl,
+					lastRetrieved);
 
 			if (!updated)
 			{
@@ -716,7 +726,7 @@ public partial class MainViewModel : ViewModelBase
 			}
 
 			if (!Subscriptions.Contains(subscription)
-							|| ReferenceEquals(_subscriptionBeingRemoved, subscription))
+				|| ReferenceEquals(_subscriptionBeingRemoved, subscription))
 			{
 				return;
 			}
@@ -724,7 +734,7 @@ public partial class MainViewModel : ViewModelBase
 			subscription.LastRetrieved = lastRetrieved;
 
 			subscription.RefreshStatus =
-							"Refreshed successfully.";
+				"Refreshed successfully.";
 		}
 		catch (TimeoutException ex)
 		{
@@ -737,8 +747,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine(
 				$"Background refresh timed out for {feedUrl}: {ex}");
 
-			subscription.RefreshError =
-				"Feed retrieval timed out. The server took too long to respond. Try again later.";
+			subscription.RefreshError = FeedTimeoutErrorMessage;
 		}
 		catch (HttpRequestException ex)
 		{
@@ -751,20 +760,9 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine(
 				$"Background HTTP refresh failed for {feedUrl}: {ex}");
 
-			subscription.RefreshError = ex.StatusCode switch
-			{
-				System.Net.HttpStatusCode.NotFound =>
-					"Feed not found (HTTP 404). Check whether the subscription URL is still correct.",
-
-				System.Net.HttpStatusCode.Forbidden =>
-					"Feed access denied (HTTP 403). The server refused the request.",
-
-				System.Net.HttpStatusCode.TooManyRequests =>
-					"Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.",
-
-				_ =>
-					"Unable to refresh feed. Check your connection and try again."
-			};
+			subscription.RefreshError = GetHttpErrorMessage(
+				ex,
+				"Unable to refresh feed. Check your connection and try again.");
 		}
 		catch (FeedSizeLimitExceededException ex)
 		{
@@ -777,8 +775,7 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine(
 				$"Background feed size limit exceeded for {feedUrl}: {ex}");
 
-			subscription.RefreshError =
-				"The feed exceeds the maximum supported size of 10 MiB.";
+			subscription.RefreshError = FeedSizeLimitErrorMessage;
 		}
 		catch (System.Xml.XmlException ex)
 		{
@@ -791,8 +788,20 @@ public partial class MainViewModel : ViewModelBase
 			Console.Error.WriteLine(
 				$"Background XML parsing failed for {feedUrl}: {ex}");
 
-			subscription.RefreshError =
-				"Unable to parse feed XML. The feed may be malformed.";
+			subscription.RefreshError = MalformedXmlErrorMessage;
+		}
+		catch (System.IO.InvalidDataException ex)
+		{
+			if (!Subscriptions.Contains(subscription)
+				|| ReferenceEquals(_subscriptionBeingRemoved, subscription))
+			{
+				return;
+			}
+
+			Console.Error.WriteLine(
+				$"Background feed format unsupported for {feedUrl}: {ex}");
+
+			subscription.RefreshError = UnsupportedFeedFormatErrorMessage;
 		}
 		catch (ArticleStorageException ex)
 		{
@@ -801,19 +810,20 @@ public partial class MainViewModel : ViewModelBase
 			{
 				return;
 			}
+
 			Console.Error.WriteLine(
-							$"Background article storage failed for {feedUrl}: {ex}");
+				$"Background article storage failed for {feedUrl}: {ex}");
 
 			subscription.RefreshError = ex.Operation switch
 			{
 				ArticleStorageOperation.Read =>
-								"Unable to read saved articles from local storage.",
+					"Unable to read saved articles from local storage.",
 
 				ArticleStorageOperation.Write =>
-								"Unable to save retrieved articles to local storage.",
+					"Unable to save retrieved articles to local storage.",
 
 				_ =>
-								"Unable to access local article storage."
+					"Unable to access local article storage."
 			};
 		}
 		catch (Exception ex)
@@ -823,11 +833,12 @@ public partial class MainViewModel : ViewModelBase
 			{
 				return;
 			}
+
 			Console.Error.WriteLine(
-							$"Background refresh failed for {feedUrl}: {ex}");
+				$"Background refresh failed for {feedUrl}: {ex}");
 
 			subscription.RefreshError =
-							"Unable to refresh feed. Check your connection and try again.";
+				"Unable to refresh feed. Check your connection and try again.";
 		}
 		finally
 		{
@@ -835,6 +846,7 @@ public partial class MainViewModel : ViewModelBase
 			_backgroundRefreshes.Remove(feedUrl);
 		}
 	}
+
 	private Task SetSelectedArticleReadStateAsync(bool isRead)
 	{
 		if (SelectedArticle is null)
@@ -1041,5 +1053,26 @@ public partial class MainViewModel : ViewModelBase
 		{
 			timer.Dispose();
 		}
+	}
+	private static string GetHttpErrorMessage(
+	HttpRequestException exception,
+	string fallbackMessage)
+	{
+		return exception.StatusCode switch
+		{
+			System.Net.HttpStatusCode.Forbidden =>
+				"Feed access denied (HTTP 403). The server refused the request.",
+
+			System.Net.HttpStatusCode.NotFound =>
+				"Feed not found (HTTP 404). Check whether the subscription URL is still correct.",
+
+			System.Net.HttpStatusCode.TooManyRequests =>
+				"Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.",
+
+			System.Net.HttpStatusCode.InternalServerError =>
+				"Feed server error (HTTP 500). The server encountered an internal error. Try again later.",
+
+			_ => fallbackMessage
+		};
 	}
 }

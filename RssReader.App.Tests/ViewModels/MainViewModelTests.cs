@@ -2952,8 +2952,18 @@ public class MainViewModelTests
 		Assert.False(viewModel.IsLoadingArticles);
 		Assert.False(viewModel.IsRefreshingArticles);
 	}
-	[Fact]
-	public async Task SelectSubscription_WhenFeedReturns404_ShowsNotFoundError()
+	[Theory]
+	[InlineData(System.Net.HttpStatusCode.Forbidden,
+		"Feed access denied (HTTP 403). The server refused the request.")]
+	[InlineData(System.Net.HttpStatusCode.NotFound,
+		"Feed not found (HTTP 404). Check whether the subscription URL is still correct.")]
+	[InlineData(System.Net.HttpStatusCode.TooManyRequests,
+		"Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.")]
+	[InlineData(System.Net.HttpStatusCode.InternalServerError,
+		"Feed server error (HTTP 500). The server encountered an internal error. Try again later.")]
+	public async Task SelectSubscription_WhenFeedReturnsHttpError_ShowsAppropriateError(
+		System.Net.HttpStatusCode statusCode,
+		string expectedError)
 	{
 		var subscription = CreateSubscription();
 
@@ -2965,9 +2975,9 @@ public class MainViewModelTests
 		var feedReader = new FakeFeedReader
 		{
 			ReadException = new HttpRequestException(
-				"Simulated HTTP 404 response.",
+				$"Simulated HTTP {(int)statusCode} response.",
 				null,
-				System.Net.HttpStatusCode.NotFound)
+				statusCode)
 		};
 
 		var articleRepository = new FakeArticleRepository();
@@ -2986,10 +2996,7 @@ public class MainViewModelTests
 		await viewModel.InitialArticleLoadTask;
 
 		Assert.Empty(viewModel.Articles);
-
-		Assert.Equal(
-			"Feed not found (HTTP 404). Check whether the subscription URL is still correct.",
-			viewModel.ArticleLoadError);
+		Assert.Equal(expectedError, viewModel.ArticleLoadError);
 
 		Assert.False(viewModel.HasNoArticles);
 		Assert.False(viewModel.IsLoadingArticles);
@@ -3099,88 +3106,6 @@ public class MainViewModelTests
 		Assert.Null(viewModel.ArticleLoadError);
 	}
 	[Fact]
-	public async Task SelectSubscription_WhenFeedReturns403_ShowsAccessDeniedError()
-	{
-		var subscription = CreateSubscription();
-
-		var subscriptionRepository = new FakeSubscriptionRepository();
-		subscriptionRepository.Subscriptions.Add(subscription);
-
-		var subscriptionService = new SubscriptionService(subscriptionRepository);
-
-		var feedReader = new FakeFeedReader
-		{
-			ReadException = new HttpRequestException(
-				"Simulated HTTP 403 response.",
-				null,
-				System.Net.HttpStatusCode.Forbidden)
-		};
-
-		var articleRepository = new FakeArticleRepository();
-		var feedService = new FeedService(subscriptionService, feedReader, articleRepository);
-
-		var articleStateService = new ArticleStateService(new FakeArticleStateRepository());
-
-		var viewModel = new MainViewModel(subscriptionService, feedService, articleStateService);
-
-		var subscriptionViewModel = new SubscriptionViewModel(subscription);
-		viewModel.Subscriptions.Add(subscriptionViewModel);
-
-		viewModel.SelectedSubscription = subscriptionViewModel;
-
-		Assert.NotNull(viewModel.InitialArticleLoadTask);
-		await viewModel.InitialArticleLoadTask;
-
-		Assert.Empty(viewModel.Articles);
-
-		Assert.Equal("Feed access denied (HTTP 403). The server refused the request.", viewModel.ArticleLoadError);
-
-		Assert.False(viewModel.HasNoArticles);
-		Assert.False(viewModel.IsLoadingArticles);
-		Assert.False(viewModel.IsRefreshingArticles);
-	}
-	[Fact]
-	public async Task SelectSubscription_WhenFeedReturns429_ShowsRateLimitError()
-	{
-		var subscription = CreateSubscription();
-
-		var subscriptionRepository = new FakeSubscriptionRepository();
-		subscriptionRepository.Subscriptions.Add(subscription);
-
-		var subscriptionService = new SubscriptionService(subscriptionRepository);
-
-		var feedReader = new FakeFeedReader
-		{
-			ReadException = new HttpRequestException(
-				"Simulated HTTP 429 response.",
-				null,
-				System.Net.HttpStatusCode.TooManyRequests)
-		};
-
-		var articleRepository = new FakeArticleRepository();
-		var feedService = new FeedService(subscriptionService, feedReader, articleRepository);
-
-		var articleStateService = new ArticleStateService(new FakeArticleStateRepository());
-
-		var viewModel = new MainViewModel(subscriptionService, feedService, articleStateService);
-
-		var subscriptionViewModel = new SubscriptionViewModel(subscription);
-		viewModel.Subscriptions.Add(subscriptionViewModel);
-
-		viewModel.SelectedSubscription = subscriptionViewModel;
-
-		Assert.NotNull(viewModel.InitialArticleLoadTask);
-		await viewModel.InitialArticleLoadTask;
-
-		Assert.Empty(viewModel.Articles);
-
-		Assert.Equal("Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.", viewModel.ArticleLoadError);
-
-		Assert.False(viewModel.HasNoArticles);
-		Assert.False(viewModel.IsLoadingArticles);
-		Assert.False(viewModel.IsRefreshingArticles);
-	}
-	[Fact]
 	public async Task SelectSubscription_WhenRetrievalTimesOut_ShowsTimeoutError()
 	{
 		var subscription = CreateSubscription();
@@ -3218,8 +3143,12 @@ public class MainViewModelTests
 		Assert.False(viewModel.IsLoadingArticles);
 		Assert.False(viewModel.IsRefreshingArticles);
 	}
-	[Fact]
-	public async Task SelectSubscription_WhenFeedContainsMalformedXml_ShowsParsingError()
+	[Theory]
+	[InlineData(false, "Unable to parse the feed. The server returned malformed XML.")]
+	[InlineData(true, "Unable to parse the feed. The server returned an unsupported feed format.")]
+	public async Task SelectSubscription_WhenParsingFails_ShowsParsingError(
+		bool unsupportedFormat,
+		string expectedError)
 	{
 		var subscription = CreateSubscription();
 
@@ -3230,7 +3159,9 @@ public class MainViewModelTests
 
 		var feedReader = new FakeFeedReader
 		{
-			ReadException = new System.Xml.XmlException("Simulated malformed XML.")
+			ReadException = unsupportedFormat
+				? new System.IO.InvalidDataException("Simulated unsupported feed format.")
+				: new System.Xml.XmlException("Simulated malformed XML.")
 		};
 
 		var articleRepository = new FakeArticleRepository();
@@ -3249,7 +3180,7 @@ public class MainViewModelTests
 		await viewModel.InitialArticleLoadTask;
 
 		Assert.Empty(viewModel.Articles);
-		Assert.Equal("Unable to parse the feed. The server returned malformed XML.", viewModel.ArticleLoadError);
+		Assert.Equal(expectedError, viewModel.ArticleLoadError);
 		Assert.False(viewModel.HasNoArticles);
 		Assert.False(viewModel.IsLoadingArticles);
 		Assert.False(viewModel.IsRefreshingArticles);
@@ -3290,8 +3221,18 @@ public class MainViewModelTests
 		Assert.False(viewModel.IsLoadingArticles);
 		Assert.False(viewModel.IsRefreshingArticles);
 	}
-	[Fact]
-	public async Task RefreshSubscriptionInBackgroundAsync_WhenFeedReturns404_ReportsNotFoundError()
+	[Theory]
+	[InlineData(System.Net.HttpStatusCode.Forbidden,
+		"Feed access denied (HTTP 403). The server refused the request.")]
+	[InlineData(System.Net.HttpStatusCode.NotFound,
+		"Feed not found (HTTP 404). Check whether the subscription URL is still correct.")]
+	[InlineData(System.Net.HttpStatusCode.TooManyRequests,
+		"Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.")]
+	[InlineData(System.Net.HttpStatusCode.InternalServerError,
+		"Feed server error (HTTP 500). The server encountered an internal error. Try again later.")]
+	public async Task RefreshSubscriptionInBackgroundAsync_WhenFeedReturnsHttpError_ReportsAppropriateError(
+		System.Net.HttpStatusCode statusCode,
+		string expectedError)
 	{
 		const string feedUrl = "https://example.com/feed.xml";
 
@@ -3307,9 +3248,9 @@ public class MainViewModelTests
 		var feedReader = new FakeFeedReader
 		{
 			ReadException = new HttpRequestException(
-				"Simulated HTTP 404 response.",
+				$"Simulated HTTP {(int)statusCode} response.",
 				null,
-				System.Net.HttpStatusCode.NotFound)
+				statusCode)
 		};
 
 		var feedService = new FeedService(
@@ -3332,17 +3273,20 @@ public class MainViewModelTests
 
 		await viewModel.RefreshSubscriptionInBackgroundAsync(subscription);
 
-		Assert.Equal(
-			"Feed not found (HTTP 404). Check whether the subscription URL is still correct.",
-			subscription.RefreshError);
+		Assert.Equal(expectedError, subscription.RefreshError);
 
 		Assert.Null(subscription.RefreshStatus);
 		Assert.Null(subscription.LastRetrieved);
 		Assert.False(subscription.IsRefreshing);
 		Assert.Equal(0, subscriptionRepository.UpdateLastRetrievedCount);
 	}
-	[Fact]
-	public async Task RefreshSubscriptionInBackgroundAsync_WhenFeedReturns403_ReportsAccessDeniedError()
+
+	[Theory]
+	[InlineData(false, "Unable to parse the feed. The server returned malformed XML.")]
+	[InlineData(true, "Unable to parse the feed. The server returned an unsupported feed format.")]
+	public async Task RefreshSubscriptionInBackgroundAsync_WhenParsingFails_ReportsParsingError(
+		bool unsupportedFormat,
+		string expectedError)
 	{
 		const string feedUrl = "https://example.com/feed.xml";
 
@@ -3357,10 +3301,9 @@ public class MainViewModelTests
 
 		var feedReader = new FakeFeedReader
 		{
-			ReadException = new HttpRequestException(
-				"Simulated HTTP 403 response.",
-				null,
-				System.Net.HttpStatusCode.Forbidden)
+			ReadException = unsupportedFormat
+				? new System.IO.InvalidDataException("Simulated unsupported feed format.")
+				: new System.Xml.XmlException("Simulated malformed XML.")
 		};
 
 		var feedService = new FeedService(
@@ -3383,115 +3326,14 @@ public class MainViewModelTests
 
 		await viewModel.RefreshSubscriptionInBackgroundAsync(subscription);
 
-		Assert.Equal(
-			"Feed access denied (HTTP 403). The server refused the request.",
-			subscription.RefreshError);
+		Assert.Equal(expectedError, subscription.RefreshError);
 
 		Assert.Null(subscription.RefreshStatus);
 		Assert.Null(subscription.LastRetrieved);
 		Assert.False(subscription.IsRefreshing);
 		Assert.Equal(0, subscriptionRepository.UpdateLastRetrievedCount);
 	}
-	[Fact]
-	public async Task RefreshSubscriptionInBackgroundAsync_WhenFeedReturns429_ReportsRateLimitError()
-	{
-		const string feedUrl = "https://example.com/feed.xml";
 
-		var subscriptionRepository = new FakeSubscriptionRepository();
-		var subscriptionService = new SubscriptionService(subscriptionRepository);
-
-		await subscriptionService.AddAsync(new FeedSubscription
-		{
-			Url = feedUrl,
-			Title = "Test Feed"
-		});
-
-		var feedReader = new FakeFeedReader
-		{
-			ReadException = new HttpRequestException(
-				"Simulated HTTP 429 response.",
-				null,
-				System.Net.HttpStatusCode.TooManyRequests)
-		};
-
-		var feedService = new FeedService(
-			subscriptionService,
-			feedReader,
-			new FakeArticleRepository());
-
-		var articleStateService = new ArticleStateService(
-			new FakeArticleStateRepository());
-
-		var viewModel = new MainViewModel(
-			subscriptionService,
-			feedService,
-			articleStateService);
-
-		await viewModel.LoadSubscriptionsAsync();
-
-		SubscriptionViewModel subscription =
-			Assert.Single(viewModel.Subscriptions);
-
-		await viewModel.RefreshSubscriptionInBackgroundAsync(subscription);
-
-		Assert.Equal(
-			"Feed temporarily rate-limited (HTTP 429). Wait a while before refreshing again.",
-			subscription.RefreshError);
-
-		Assert.Null(subscription.RefreshStatus);
-		Assert.Null(subscription.LastRetrieved);
-		Assert.False(subscription.IsRefreshing);
-		Assert.Equal(0, subscriptionRepository.UpdateLastRetrievedCount);
-	}
-	[Fact]
-	public async Task RefreshSubscriptionInBackgroundAsync_WhenXmlIsMalformed_ReportsParsingError()
-	{
-		const string feedUrl = "https://example.com/feed.xml";
-
-		var subscriptionRepository = new FakeSubscriptionRepository();
-		var subscriptionService = new SubscriptionService(subscriptionRepository);
-
-		await subscriptionService.AddAsync(new FeedSubscription
-		{
-			Url = feedUrl,
-			Title = "Test Feed"
-		});
-
-		var feedReader = new FakeFeedReader
-		{
-			ReadException = new System.Xml.XmlException(
-				"Simulated malformed XML.")
-		};
-
-		var feedService = new FeedService(
-			subscriptionService,
-			feedReader,
-			new FakeArticleRepository());
-
-		var articleStateService = new ArticleStateService(
-			new FakeArticleStateRepository());
-
-		var viewModel = new MainViewModel(
-			subscriptionService,
-			feedService,
-			articleStateService);
-
-		await viewModel.LoadSubscriptionsAsync();
-
-		SubscriptionViewModel subscription =
-			Assert.Single(viewModel.Subscriptions);
-
-		await viewModel.RefreshSubscriptionInBackgroundAsync(subscription);
-
-		Assert.Equal(
-			"Unable to parse feed XML. The feed may be malformed.",
-			subscription.RefreshError);
-
-		Assert.Null(subscription.RefreshStatus);
-		Assert.Null(subscription.LastRetrieved);
-		Assert.False(subscription.IsRefreshing);
-		Assert.Equal(0, subscriptionRepository.UpdateLastRetrievedCount);
-	}
 	[Fact]
 	public async Task RefreshSubscriptionInBackgroundAsync_WhenFeedExceedsSizeLimit_ReportsSizeError()
 	{
@@ -3539,5 +3381,38 @@ public class MainViewModelTests
 		Assert.Null(subscription.LastRetrieved);
 		Assert.False(subscription.IsRefreshing);
 		Assert.Equal(0, subscriptionRepository.UpdateLastRetrievedCount);
+	}
+	[Fact]
+	public async Task CanRefreshSelectedFeed_WhenLoadingChanges_RaisesPropertyChanged()
+	{
+		var (viewModel, _, _, _) =
+			await CreateArticleStateViewModel();
+
+		var notifiedValues = new List<bool>();
+
+		viewModel.PropertyChanged += (sender, args) =>
+		{
+			if (args.PropertyName == nameof(MainViewModel.CanRefreshSelectedFeed))
+			{
+				notifiedValues.Add(viewModel.CanRefreshSelectedFeed);
+			}
+		};
+
+		// Refresh should initially be available.
+		Assert.True(viewModel.CanRefreshSelectedFeed);
+
+		// Simulate the beginning of article loading.
+		viewModel.IsLoadingArticles = true;
+
+		Assert.False(viewModel.CanRefreshSelectedFeed);
+		Assert.Single(notifiedValues);
+		Assert.False(notifiedValues[0]);
+
+		// Simulate the completion of article loading.
+		viewModel.IsLoadingArticles = false;
+
+		Assert.True(viewModel.CanRefreshSelectedFeed);
+		Assert.Equal(2, notifiedValues.Count);
+		Assert.True(notifiedValues[1]);
 	}
 }

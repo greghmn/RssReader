@@ -428,10 +428,10 @@ Examples:
 
 | Version | Development stage |
 |---|---|
-| `2026.11.24-alpha` | Early experimental development |
-| `2026.11.24-beta` | Functional software undergoing testing and refinement |
-| `2026.11.24-rc` | Release candidate |
-| `2026.11.24-stable` | Stable release |
+| `2026.12.01-alpha` | Early experimental development |
+| `2026.12.01-beta` | Functional software undergoing testing and refinement |
+| `2026.12.01-rc` | Release candidate |
+| `2026.12.01-stable` | Stable release |
 
 This convention is intended to make the age and maturity of a release immediately apparent without requiring distinctions between major, minor, patch, or other categories of changes.
 
@@ -701,3 +701,4 @@ Third-party components remain subject to their respective licenses.
 ---
 
 RSS Reader is an ongoing effort to make independently distributed information easier to access, understand, organize, and preserve.
+1
